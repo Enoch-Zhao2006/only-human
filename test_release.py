@@ -54,6 +54,36 @@ class DesktopTests(unittest.TestCase):
             self.assertIn(self.http(body,headers)[0],(400,403))
         self.assertEqual(self.http(path='/')[0],200)
 
+    def test_dropped_join_reply_reuses_only_the_original_seat(self):
+        first=self.join(joinId='a'*32)
+        again=self.join(joinId='a'*32)
+        self.assertEqual(first['token'],again['token'])
+        self.assertEqual(first['nextToken'],again['nextToken'])
+        with self.assertRaises(ValueError):
+            self.join(joinId='b'*32)
+        fan=self.join('watch',joinId='a'*32)
+        self.assertNotEqual(fan['token'],first['token'])
+        self.assertTrue(fan['watch'])
+        self.assertEqual(len(self.d.room.players),3)
+        self.view(op='start',serial=1)
+        current=self.join(joinId='a'*32)
+        self.assertEqual(current['me'],self.view(first['token'])['me'])
+        self.assertEqual(current['stage'],'speak')
+        self.view(op='renew')
+        self.assertFalse(self.d.pending_joins)
+        with self.assertRaises(ValueError):
+            self.join(joinId='a'*32)
+
+    def test_bad_or_retired_join_id(self):
+        self.assertEqual(self.http(path='/?from=share')[0],200)
+        for invalid in ('',[],34,'q'*32,'a'*33):
+            with self.assertRaises(ValueError):
+                self.join(joinId=invalid)
+        player=self.join(joinId='a'*32)
+        self.view(player['token'],'leave')
+        other=self.join(joinId='a'*32)
+        self.assertNotEqual(player['token'],other['token'])
+
     def test_no_guest_control_or_model_config(self):
         self.d.room.model='private-model'
         guest=self.join('watch',watch=False)
@@ -170,7 +200,7 @@ class DesktopTests(unittest.TestCase):
             def connect(self,port):
                 self.port=port
                 return 'https://mock-guest.trycloudflare.com'
-            def check_landing(self,origin):
+            def check_landing(self,origin,proof):
                 self.address=origin
             def failed(self):
                 return False

@@ -13,6 +13,18 @@ const invite=args.get('invite');
 try{saved=JSON.parse(sessionStorage.getItem('table-session'))}catch{}
 if(args.has('seat'))saved={token:args.get('seat')};
 if(invite)saved=null;
+let joining;
+function joinId(){
+  if(!joining){
+    try{joining=JSON.parse(sessionStorage.getItem('table-joining'))}catch{}
+    if(joining?.invite!==invite||!/^[a-f0-9]{32}$/.test(joining?.id)){
+      const bytes=crypto.getRandomValues(new Uint8Array(16));
+      joining={invite,id:Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')};
+    }
+    try{sessionStorage.setItem('table-joining',JSON.stringify(joining))}catch{}
+  }
+  return joining.id
+}
 function poster(){
   return `<section class="poster"><div class="logo-en">★　ONLY HUMAN　★</div><h1>全桌只有我<span>是真人</span></h1>
   <p>六个座位，两轮发言。你能骗过全桌吗？</p>${table()}</section>`
@@ -20,7 +32,7 @@ function poster(){
 function closed(message){
   epoch++;saved=null;state=null;stamp='';clearTimeout(timer);$('net').textContent='';
   if($('dialog').open)$('dialog').close();
-  try{sessionStorage.removeItem('table-session');history.replaceState({},'',location.pathname)}catch{}
+  try{sessionStorage.removeItem('table-session');sessionStorage.removeItem('table-joining');history.replaceState({},'',location.pathname)}catch{}
   $('leave').hidden=true;
   app.innerHTML=`<div class="front">${poster()}<section class="paper box center"><h2>这桌已散场</h2>
   <p class="description">${esc(message)}</p><p class="note">房主可以回到桌面窗口重新开房。朋友请打开最新的邀请链接。</p></section></div>`
@@ -53,7 +65,7 @@ async function api(body){
 }
 function signin(data){
   saved={token:data.token,nextToken:data.nextToken};
-  try{sessionStorage.setItem('table-session',JSON.stringify(saved));history.replaceState({},'',location.pathname)}catch{}
+  try{sessionStorage.setItem('table-session',JSON.stringify(saved));sessionStorage.removeItem('table-joining');history.replaceState({},'',location.pathname)}catch{}
 }
 function fail(e){
   if(e.game && /房间不存在|房间已关闭|座位已失效|邀请已失效|入口无效/.test(e.message))return closed(e.message);
@@ -75,6 +87,9 @@ async function act(op, extra={}){
     if(e.game&&e.message.includes('座位已失效')&&saved?.nextToken){
       try{receive(await api({op:'state',token:saved.nextToken}));toast('房主已重开，已回到新一局')}
       catch(err){fail(err)}
+    }else if(op==='join'&&!e.game&&$('enter')){
+      $('enter').textContent='重新确认入座　→';
+      toast('没收到房主的回音，请在这里重试，座位不会重复。')
     }else fail(e)
   }
   finally{busy=false;app.removeAttribute('aria-busy');schedule()}
@@ -137,7 +152,7 @@ function table(){
     <span class="shine s1">${star}</span><span class="shine s2">${star}</span><span class="shine s3">${star}</span></div>`
 }
 async function invitation(){
-  if(!invite)return closed('请从房主的邀请或桌面窗口进入。');
+  if(!invite)return closed('请从桌面窗口进入，或复制完整邀请到浏览器，保留 # 后的内容。');
   try{
     const v=await api({op:'preview',invite});
     app.innerHTML=`<div class="front">${poster()}<section class="paper box center ticket">
@@ -147,10 +162,10 @@ async function invitation(){
     <p class="description">${v.watch?'猜谁会出局，再给最佳演员送颗星。':'两位真人混在四个电脑玩家中。<br>藏好自己的身份，试着认出朋友。'}</p>
     <button id="enter" class="primary">${v.watch?'进入观众席':'坐上牌桌'}　→</button>
     <p class="note" id="engine">${v.ai?'同一台本地模型分饰多角。房主电脑会处理公开发言，失败时由规则补位。':'规则模拟 · 不调用模型'}<br>请勿在对局中输入隐私信息。</p></section></div>`;
-    $('enter').onclick=()=>act('join',{invite})
+    $('enter').onclick=()=>act('join',{invite,joinId:joinId()})
   }catch(e){
     if(e.game)return closed(e.message);
-    app.innerHTML='<div class="paper lobby center"><h2>暂时连不上房主</h2><p>检查是否与房主同网，或请对方重新发送邀请。</p><button class="primary" id="retry">重试</button></div>';
+    app.innerHTML='<div class="paper lobby center"><h2>暂时连不上房主</h2><p>请确认网络正常且房主仍在共享。可用系统浏览器重试，或请房主发新邀请。</p><button class="primary" id="retry">重试</button></div>';
     $('retry').onclick=invitation
   }
 }
@@ -181,7 +196,7 @@ function lobby(){
     ${s.links?.play?`<div class="tabs"><button id="player" class="${role==='play'?'on':''}">玩家邀请</button><button id="fan" class="${role==='watch'?'on':''}">观众邀请</button></div>
     <div class="invites"><button id="copy" class="outline">${copyIcon} 复制链接</button><button id="scan" class="outline">显示二维码</button></div>
     <p class="url" id="url">${esc(s.links[role])}</p><div class="renew"><small id="ttl"></small><button id="renew" class="link">更新邀请</button></div>
-    <p class="note">${s.remote?'临时公网测试 · 房主须在线。'+esc(s.reachability):'和朋友连同一 Wi-Fi。校园网隔离时，请试个人热点。'}</p>`:
+    <p class="note">${s.remote?esc(s.provider)+' · '+esc(s.reachability):'和朋友连同一 Wi-Fi。校园网隔离时，请试个人热点。'}</p>`:
     `<div class="brief">${s.mode===1?'<b>01　随机抽取一个秘密头像</b><b>02　回答两道校园难题</b><b>03　别让全桌把你投出去</b>':esc(s.shareError)||(s.watch?'观众的竞猜和演技星不会改变正式票数。':'记住自己的头像，别告诉朋友你是谁。')}</div>`}
     ${s.host?`<button class="primary" id="start" ${ready?'':'disabled'}>${ready?'随机入座，开始游戏':'等待玩家加入…'}</button>`:'<div class="wait">等待房主开局…</div>'}
     <p id="engine" class="note">房间 ${s.code}　·　${modelText(s.model)}</p>

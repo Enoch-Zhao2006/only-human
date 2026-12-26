@@ -2,6 +2,8 @@
 from pathlib import Path
 import ctypes
 import hashlib
+import json
+from urllib.parse import urlsplit
 import http.client
 import os
 import queue
@@ -36,12 +38,15 @@ def find():
         if var in os.environ:
             candidates.append(Path(os.environ[var])/'cloudflared'/'cloudflared.exe')
     for path in candidates:
-        if path.is_file() and verified(path):
-            return path
+        try:
+            if path.is_file() and verified(path):
+                return path
+        except OSError:
+            continue
     return None
 
 
-def download(path):
+def download(path, cancel=None):
     """Only called after separate native consent. Never executed from a web request."""
     path.parent.mkdir(parents=True,exist_ok=True)
     stage=path.with_name(uuid.uuid4().hex+'.part')
@@ -50,6 +55,8 @@ def download(path):
             if not stream.geturl().startswith('https://'):
                 raise ValueError('下载连接不安全，已停止。')
             for chunk in iter(lambda:stream.read(262144),b''):
+                if cancel is not None and cancel.is_set():
+                    raise ValueError('已取消共享。')
                 f.write(chunk)
                 if f.tell()>128*1024*1024:
                     raise ValueError('下载文件异常，已停止。')
@@ -90,14 +97,83 @@ def bind_lifetime(process):
     return lambda:kernel.CloseHandle(job)
 
 
+class RouteError(ValueError):
+    """A fresh address may help. The failed route must be closed first."""
+
+
+def wait_dns(host, cancel):
+    """Give a newly registered Quick Tunnel time to publish its DNS records.
+
+    Only the temporary public host name is sent to its own provider. The game
+    uses the system's regular resolver for the eventual HTTPS requests.
+    """
+    for delay in (4,2):
+        if cancel.wait(delay):
+            raise ValueError('已取消共享。')
+        conn=http.client.HTTPSConnection('cloudflare-dns.com',timeout=3)
+        try:
+            conn.request('GET','/dns-query?name='+host+'&type=A',headers={'Accept':'application/dns-json'})
+            response=conn.getresponse()
+            if response.status!=200:
+                break
+            reply=json.loads(response.read(16384))
+            if reply.get('Status')==0 and any(item.get('type')==1 for item in reply.get('Answer',[])):
+                break
+        except (OSError,http.client.HTTPException,ValueError,TypeError,AttributeError):
+            # DNS-over-HTTPS can be unavailable even when normal DNS works.
+            break
+        finally:
+            conn.close()
+    if cancel.wait(2):
+        raise ValueError('已取消共享。')
+
+
+def round_trip(origin, proof):
+    """Verify the page and a session-free POST routed back to our own listener."""
+    addr=urlsplit(origin)
+    if addr.scheme!='https' or not proof:
+        raise ValueError('临时入口地址无效')
+    client=http.client.HTTPSConnection(addr.hostname,addr.port or 443,timeout=5)
+    try:
+        client.request('GET','/',headers={'Cache-Control':'no-cache'})
+        resp=client.getresponse()
+        if resp.status!=200 or b'Only Human' not in resp.read(16384):
+            raise RouteError('访客页面未就绪')
+        client.request('POST','/api',b'{"op":"probe"}',
+                       {'Content-Type':'application/json','Origin':origin,'Sec-Fetch-Site':'same-origin'})
+        resp=client.getresponse()
+        if resp.status!=200 or json.loads(resp.read(1024))!={'probe':proof}:
+            raise RouteError('未连接到本桌访客接口')
+    finally:
+        client.close()
+
+
+def verify_route(origin, proof, cancel):
+    last='无法连接临时网址'
+    for delay in (0,2,3):
+        if cancel.wait(delay):
+            raise ValueError('已取消共享。')
+        try:
+            round_trip(origin,proof)
+            return
+        except RouteError as exc:
+            last=str(exc)
+        except (OSError,http.client.HTTPException,ValueError):
+            last='未能完成 HTTPS 页面和接口验证'
+    raise RouteError(last+'。请检查网络或改用另一种邀请方式。')
+
+
 class QuickTunnel:
-    def __init__(self, binary):
+    label='Cloudflare'
+
+    def __init__(self, binary, cancel=None, progress=None):
         self.binary=Path(binary)
         self.process=None
         self.free=None
         self.folder=None
-        self.cancel=threading.Event()
-        self.status='入口已注册，正在回访测试…'
+        self.cancel=cancel or threading.Event()
+        self.progress=progress or (lambda _:None)
+        self.status='正在获取临时 HTTPS 地址…'
 
     def connect(self, port):
         if not verified(self.binary):
@@ -119,20 +195,26 @@ class QuickTunnel:
         proc=self.process
 
         def process_messages():
-            for raw in iter(proc.stdout.readline,b''):
+            while True:
+                try:
+                    raw=proc.stdout.readline()
+                except (ValueError,OSError):
+                    break
+                if not raw:
+                    break
                 text=raw.decode('utf-8','replace')
                 match=URL.search(text)
-                if match and not events.full():
+                if match and match.group(0)!='https://api.trycloudflare.com' and not events.full():
                     events.put(match.group(0))
                 if 'Registered tunnel connection' in text and not events.full():
                     events.put('ready')
         threading.Thread(target=process_messages,daemon=True).start()
-        deadline=time.monotonic()+45
+        deadline=time.monotonic()+30
         address=None
         ready=False
         while time.monotonic()<deadline and not self.cancel.is_set():
             if self.failed():
-                raise ValueError('临时连接未能启动。请检查网络是否允许 Cloudflare 临时隧道。')
+                raise RouteError('临时连接未能启动。请检查网络是否允许 Cloudflare 临时隧道。')
             try:
                 event=events.get(timeout=.25)
             except queue.Empty:
@@ -143,36 +225,25 @@ class QuickTunnel:
                 address=event
             if address and ready:
                 return address
-        raise ValueError('共享已取消或连接超时。请检查网络后重试，也可以局域网开房。')
+        if self.cancel.is_set():
+            raise ValueError('已取消共享。')
+        raise RouteError('连接临时服务超时。请检查网络或换用其他入口。')
 
-    def check_landing(self, address):
-        # Only the public landing page is probed. No invitation, session or
-        # browser state leaves this process. Never follow an HTTP redirect.
-        if not URL.fullmatch(address):
+    def check_landing(self, address, proof=None):
+        if not URL.fullmatch(address) or not proof:
             raise ValueError('临时入口地址无效')
-        def run():
-            for delay in (1,3,6):
-                if self.cancel.wait(delay):
-                    return
-                client=http.client.HTTPSConnection(address.split('/')[2],timeout=5)
-                try:
-                    client.request('GET','/')
-                    response=client.getresponse()
-                    if response.status==200 and b'Only Human' in response.read(8192):
-                        self.status='本机 HTTPS 回访成功，请让朋友在另一网络试开。'
-                        return
-                except (OSError,http.client.HTTPException):
-                    pass
-                finally:
-                    client.close()
-            self.status='本机无法回访临时网址。请让朋友试开，失败时换网络。'
-        threading.Thread(target=run,daemon=True).start()
+        self.progress('等待临时域名生效…')
+        wait_dns(urlsplit(address).hostname,self.cancel)
+        self.progress('正在验证游戏页面和本桌访客接口…')
+        verify_route(address,proof,self.cancel)
+        if self.failed():
+            raise RouteError('临时连接已断开。')
+        self.status='本机 HTTPS 回访通过。请保持房主在线，重新开房会更换网址。'
 
     def failed(self):
         return self.process is not None and self.process.poll() is not None
 
     def stop(self):
-        self.cancel.set()
         if self.process:
             if self.process.poll() is None:
                 self.process.terminate()

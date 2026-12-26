@@ -76,6 +76,9 @@ class TableServer(ThreadingHTTPServer):
         self.capacity = threading.BoundedSemaphore(36)
         self.limit = Throttle()
         self.origin = ''
+        # Not a room credential. This identifies the exact guest listener during
+        # the HTTPS round trip before any real invitation has been created.
+        self.probe_id = key()
         super().__init__(address, Handler)
         self.origin = f'http://{address[0]}:{self.server_port}'
 
@@ -155,7 +158,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.permitted():
             return
-        name = FILES.get(self.path)
+        # Messaging apps may append tracking parameters before the fragment.
+        # Credentials are never accepted from the query string.
+        name = FILES.get(self.path.split('?', 1)[0])
         if not name:
             return self.send_bytes(b'404','text/plain',404)
         path = ROOT/name
@@ -181,7 +186,11 @@ class Handler(BaseHTTPRequestHandler):
             check(0<size<=4096 and len(raw)==size,'请求过长或为空')
             data=json.loads(raw.decode('utf-8'))
             check(isinstance(data,dict),'请求格式不正确')
-            answer=self.server.desk.dispatch(self.server, data)
+            if data.get('op')=='probe':
+                check(not self.server.owner and self.server.origin.startswith('https://'),'无此权限')
+                answer={'probe':self.server.probe_id}
+            else:
+                answer=self.server.desk.dispatch(self.server, data)
         except (json.JSONDecodeError, UnicodeError, RecursionError, TypeError, AttributeError):
             return self.reply({'error':'请检查提交内容'},400)
         except ValueError as exc:
@@ -202,8 +211,10 @@ class Desk:
         self.qrs = {}
         self.expiry = 0
         self.sessions = {}
+        self.pending_joins = {}
         self.link = ''
         self.error = ''
+        self.public_ready = False
         try:
             self.local = TableServer(('127.0.0.1',preferred),self,True)
         except OSError:
@@ -228,12 +239,15 @@ class Desk:
                 if self.room.closed:
                     break
                 self.sessions = {k:v for k,v in self.sessions.items() if v[0] in self.room.players}
+                self.pending_joins = {k:t for k,t in self.pending_joins.items() if t in self.sessions}
                 if self.link and self.expiry<=game.now():
                     self.refresh()
                 if self.tunnel and self.tunnel.failed():
                     self.error='临时连接已断开。请停止共享后重新邀请。'
                     self.link=''
+                    self.public_ready=False
                     self.invites.clear()
+                    self.pending_joins.clear()
 
     @property
     def host_url(self):
@@ -242,6 +256,7 @@ class Desk:
     def refresh(self):
         self.invites = {key():watch for watch in (False,True)} if self.link else {}
         self.qrs.clear()
+        self.pending_joins.clear()
         self.expiry = game.now()+TTL
 
     def links(self):
@@ -263,19 +278,31 @@ class Desk:
     def _share(self, address, tunnel):
         check(not self.guest and not self.closing.is_set(),'已在共享或房间已关闭')
         guest=TableServer((address,0),self,False)
+        serving=False
         try:
             if tunnel:
                 guest.origin = ''
                 guest.origin = tunnel.connect(guest.server_port)
-                tunnel.check_landing(guest.origin)
+            guest.begin()
+            serving=True
+            # Public visitors can only fetch assets and the inert probe until
+            # the actual HTTPS route proves that it reaches THIS listener.
+            if tunnel:
+                tunnel.check_landing(guest.origin,guest.probe_id)
             with game.LOCK:
-                check(not self.closing.is_set(),'房间已关闭')
-                self.guest=guest.begin()
+                check(not self.closing.is_set() and not self.room.closed,'房间已关闭')
+                if tunnel:
+                    check(not tunnel.failed(),'临时连接已断开，请重试。')
+                self.guest=guest
                 self.link=guest.origin
                 self.tunnel=tunnel
+                self.public_ready=bool(tunnel)
                 self.refresh()
         except BaseException:
-            guest.server_close()
+            if serving:
+                guest.stop()
+            else:
+                guest.server_close()
             if tunnel:
                 tunnel.stop()
             raise
@@ -287,6 +314,8 @@ class Desk:
                   server in (self.guest,self.local),'房间已关闭，请向房主要新邀请')
             op=payload.get('op')
             local=server is self.local
+            if not local and self.tunnel:
+                check(self.public_ready and self.link,'共享已关闭，请向房主要新链接')
             if not local and op in ('preview','join'):
                 ticket=payload.get('invite')
                 check(isinstance(ticket,str) and self.link and ticket in self.invites
@@ -295,8 +324,20 @@ class Desk:
                 if op=='preview':
                     return {'watch':watch,'code':self.code,'ai':bool(self.room.model)}
                 check(server.limit.allow('join',32,60),'加入太频繁，请稍后重试')
-                view=game.action({'op':'join','code':self.code,'watch':watch})
-                token=self.new_session(view['token'])
+                # A cell connection can lose a successful HTTP response. Only a
+                # retry holding the same invite AND random per-tab id can resume.
+                request=payload.get('joinId')
+                if request is not None:
+                    check(isinstance(request,str) and len(request)==32 and
+                          all(ch in '0123456789abcdef' for ch in request),'入座请求无效')
+                token=self.pending_joins.get((ticket,request))
+                if token in self.sessions and self.sessions[token][0] in self.room.players:
+                    view=game.action({'op':'state','code':self.code,'token':self.sessions[token][0]})
+                else:
+                    view=game.action({'op':'join','code':self.code,'watch':watch})
+                    token=self.new_session(view['token'])
+                    if request is not None:
+                        self.pending_joins[ticket,request]=token
             else:
                 check(op in ('state','submit','leave') or
                       (local and op in ('start','back','renew','qr')),'无此权限')
@@ -318,6 +359,7 @@ class Desk:
                 view=game.action(data)
                 if op=='leave':
                     self.sessions.pop(token,None)
+                    self.pending_joins={k:t for k,t in self.pending_joins.items() if t!=token}
                     return view
                 if op=='back':
                     # New tokens were delivered only to their respective clients.
@@ -329,6 +371,7 @@ class Desk:
             if local:
                 view.update(links=self.links(),ttl=max(0,int(self.expiry-game.now())),
                             remote=bool(self.tunnel),shareError=self.error,
+                            provider=getattr(self.tunnel,'label',''),
                             reachability=self.tunnel.status if self.tunnel else '')
             else:
                 view['model']='已启用' if view['model'] else ''
@@ -342,8 +385,10 @@ class Desk:
                 return
             self.closing.set()
             self.link=''
+            self.public_ready=False
             self.invites.clear()
             self.sessions.clear()
+            self.pending_joins.clear()
             if game.ROOMS.get(self.code) is self.room:
                 game.ROOMS.pop(self.code)
                 self.room.close()

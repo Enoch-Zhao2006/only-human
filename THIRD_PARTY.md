@@ -15,4 +15,6 @@
 
 [cloudflared](https://github.com/cloudflare/cloudflared/releases/tag/2026.12.2) 是可选的外部程序，使用 [Apache 2.0](https://github.com/cloudflare/cloudflared/blob/2026.12.2/LICENSE)。应用仅在房主同意时从官方发布页下载并校验指定的 Windows x64 文件。使用临时服务时还需遵守 [Cloudflare 的服务条款](https://www.cloudflare.com/terms/)。Ollama、LM Studio 和具体模型由房主独立提供。
 
+[Tailscale Funnel](https://tailscale.com/docs/reference/tailscale-cli/funnel) 是可选的独立网络服务。游戏仅在房主明确同意后调用已安装的 Tailscale 客户端，要求设备已有活动的 Funnel 配置。应用不分发客户端，不注册、修改套餐或代为开通服务。
+
 构建工具版本见 `requirements-build.txt`。可选的浏览器回归使用 `requirements-test.txt` 中的 Playwright、Pillow 和 ZXing-C++，以及本机 Chrome。

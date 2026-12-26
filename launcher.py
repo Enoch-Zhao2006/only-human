@@ -11,7 +11,9 @@ import webbrowser
 
 import choose_model
 import game
-from transport import Desk, interfaces
+from transport import Desk, interfaces, qr_matrix
+import funnel
+from share import Opening
 import tunnel
 
 TITLE='全桌只有我是真人  ·  Only Human'
@@ -49,6 +51,7 @@ class App:
         self.detail='无'
         self.widgets=[]
         self.model_status=''
+        self.qr_window=None
         self.room_status=''
         self.view='home'
         self.home()
@@ -85,6 +88,8 @@ class App:
         return b
 
     def frame(self,view,title=None):
+        if self.qr_window:
+            self.close_qr()
         self.view=view
         for widget in self.widgets:
             widget.destroy()
@@ -96,7 +101,7 @@ class App:
         for i in range(0,555,32):
             c.create_line(0,i,644,i,fill='#d2c5ff')
         self.text(27,24,'★   伪装俱乐部    /    ONLY HUMAN',14,INK,True,anchor='w')
-        self.text(615,24,'v0.1.0',13,MUTED,True,anchor='e')
+        self.text(615,24,'v0.1.1',13,MUTED,True,anchor='e')
         if title:
             self.rect(30,52,580,470,CREAM)
             self.text(320,98,title,26,INK,True)
@@ -148,20 +153,37 @@ class App:
         self.button(335,433,230,45,'返回首页',self.home)
 
     def internet(self):
-        self.frame('remote','临时 HTTPS 邀请')
+        self.frame('remote','异地邀请 · 临时 HTTPS')
         binary=tunnel.find()
-        self.text(322,157,'仅供测试  ·  房主须保持在线  ·  每次地址都会变化',16,MUTED,True)
-        lines=['仅向外开放本桌访客页面。任何拿到邀请的人都可加入。',
-               '对局数据经过 Cloudflare。请勿填写身份或隐私信息。',
-               '点击「停止共享」会断开临时连接并解散房间。',
-               '已找到校验通过的联网组件。' if binary else '本次将从 GitHub 下载并校验免费的 cloudflared 组件。']
-        for i,line in enumerate(lines):
-            self.text(322,213+37*i,line,15)
+        backup=funnel.installed()
+        self.text(322,146,'仅开放本桌访客页。房主保持在线，朋友用手机浏览器即可。',15,MUTED,True)
+        self.text(322,189,'每次开房网址会变。页面和接口检查失败时，最多尝试三个地址。',15)
+        self.text(322,219,'数据经 Cloudflare 中转。'+('已校验联网组件。' if binary else '首次需从 GitHub 下载并校验免费组件。'),14,MUTED)
         def agree():
-            self.pending=tunnel.QuickTunnel(binary or tunnel.tool_path())
-            self.open_room('remote',binary=binary)
-        self.button(69,362,503,57,'同意并开启临时共享' if binary else '同意下载组件并开启临时共享',agree,GOLD,18)
-        self.button(188,446,264,43,'取消并返回',self.home)
+            self.pending=Opening('cloudflare',binary)
+            self.open_room('remote')
+        self.button(73,246,494,56,'同意并开启 Cloudflare 邀请' if binary else '同意下载组件并开启 Cloudflare 邀请',agree,GOLD,17)
+        if backup:
+            self.button(73,325,494,48,'备用方式   ·   查看 Tailscale Funnel',lambda:self.funnel_info(backup),MINT,16)
+        else:
+            self.text(322,351,'首次连接可能需要几分钟。只把邀请发给信任的朋友。',15,MUTED)
+        self.text(322,408,'仅邀请可信的人，请勿输入隐私信息。停止共享后邀请和座位失效。',14,MUTED)
+        self.button(188,442,264,44,'取消并返回',self.home)
+
+    def funnel_info(self,binary):
+        self.frame('funnel','使用已有的 Tailscale Funnel')
+        self.text(320,151,'仅适用于已启用公网 Funnel 的房主。朋友无需安装软件。',15,MUTED,True)
+        for i,text in enumerate((
+            '邀请会包含本机的 Tailscale 域名。请只发给可信任的人。',
+            '地址可能复用，每次开房的邀请凭据都会更换。',
+            '仅使用空闲的 8443 或 10000 端口，保留已有服务和 443。',
+            '只开放本桌的访客页。关闭共享后，本次转发随之停止。')):
+            self.text(320,202+35*i,text,15)
+        def agree():
+            self.pending=Opening('tailscale',binary)
+            self.open_room('remote')
+        self.button(72,351,494,54,'同意并开启临时 Funnel',agree,MINT,18)
+        self.button(188,438,264,44,'返回选择',self.internet)
 
     def settings(self):
         self.frame('models','本地模型设置')
@@ -217,10 +239,11 @@ class App:
     def work(self,title,fn,done):
         self.busy=True
         self.frame('busy',title)
-        self.text(320,225,'请稍候，完成后会自动返回。',17,MUTED)
+        self.progress_item=self.text(320,225,'请稍候，完成后会自动返回。',16,MUTED,width=510,justify='center')
         for i in range(6):
             self.canvas.create_image(125+i*78,300,image=self.big[i])
         if self.pending:
+            self.text(320,363,'连接可能需要几分钟。检查通过后会自动打开房主页面。',14,MUTED)
             self.button(186,398,274,48,'取消临时共享',self.pending.cancel.set)
         def runner():
             try:
@@ -234,22 +257,27 @@ class App:
                 self.events.put((None,None,'操作未完成，请检查组件与网络后重试。'))
         threading.Thread(target=runner,daemon=True).start()
 
-    def open_room(self,kind,ip=None,binary=None):
+    def open_room(self,kind,ip=None):
         self.kind=kind
+        pending=self.pending
         def create():
-            if kind=='remote' and binary is None:
-                tunnel.download(tunnel.tool_path())
             desk=Desk(1 if kind=='solo' else 2)
             try:
                 if kind=='lan':
                     desk.lan(ip)
                 elif kind=='remote':
-                    desk.online(self.pending)
+                    pending.start(desk)
+                    pending.check_cancel()
                 return desk
             except BaseException:
                 desk.close()
                 raise
         def done(desk):
+            if pending and pending.cancel.is_set():
+                desk.close()
+                self.pending=None
+                self.internet()
+                return
             self.desk=desk
             self.pending=None
             self.room_page()
@@ -271,14 +299,63 @@ class App:
         self.room_status=self.text(320,196,'',15)
         self.button(74,233,492,55,'重新打开游戏',self.reopen,GOLD,18)
         if self.kind!='solo':
-            self.button(74,309,234,51,'复制玩家邀请',lambda:self.copy('play'),MINT)
-            self.button(332,309,234,51,'复制观众邀请',lambda:self.copy('watch'))
-            self.tip=self.text(320,391,'二维码在浏览器的等候室中。停止共享会解散本桌。',14,MUTED)
+            self.button(74,309,234,44,'复制玩家邀请',lambda:self.copy('play'),MINT)
+            self.button(332,309,234,44,'复制观众邀请',lambda:self.copy('watch'))
+            self.button(74,366,234,38,'玩家二维码',lambda:self.qr('play'),CREAM,14)
+            self.button(332,366,234,38,'观众二维码',lambda:self.qr('watch'),CREAM,14)
+            tip='请和朋友连接同一张网。停止共享会解散本桌。'
+            if self.kind=='remote':
+                tip='本机回访通过。请保持在线，停止共享会解散本桌。'
+            self.tip=self.text(320,426,tip,13,MUTED)
         else:
             for i in range(6):
                 self.canvas.create_image(125+i*78,355,image=self.big[i])
-        self.button(74,438,234,49,'结束本桌' if self.kind=='solo' else '停止共享',self.stop,PINK)
-        self.button(332,438,234,49,'退出应用',self.exit)
+        self.button(74,452,234,45,'结束本桌' if self.kind=='solo' else '停止共享',self.stop,PINK)
+        self.button(332,452,234,45,'退出应用',self.exit)
+
+    def close_qr(self):
+        if self.qr_window is not None:
+            self.qr_window.destroy()
+            self.qr_window=None
+
+    def qr(self,role):
+        self.close_qr()
+        url=self.desk.links().get(role)
+        if not url:
+            self.canvas.itemconfigure(self.tip,text='入口已关闭，请重新邀请。')
+            return
+        win=tk.Toplevel(self.root)
+        self.qr_window=win
+        win.title('玩家邀请' if role=='play' else '观众邀请')
+        win.transient(self.root)
+        win.resizable(False,False)
+        win.configure(bg=CREAM)
+        win.protocol('WM_DELETE_WINDOW',self.close_qr)
+        win.bind('<Escape>',lambda _:self.close_qr())
+        tk.Label(win,text='扫码坐上牌桌' if role=='play' else '扫码进入观众席',
+                 font=('Microsoft YaHei UI',-21,'bold'),fg=INK,bg=CREAM).pack(pady=12)
+        rows=qr_matrix(url)
+        unit=max(3,min(8,370//len(rows)))
+        c=tk.Canvas(win,width=unit*len(rows),height=unit*len(rows),bg='white',highlightthickness=0)
+        c.pack(padx=24)
+        for y,row in enumerate(rows):
+            for x,v in enumerate(row):
+                if v=='1':
+                    c.create_rectangle(x*unit,y*unit,(x+1)*unit,(y+1)*unit,width=0,fill='#151526')
+        note='使用手机相机扫码，在浏览器打开' if self.kind=='remote' else '请先连接房主所在的 Wi-Fi'
+        tk.Label(win,text=note,font=('Microsoft YaHei UI',-15),fg=MUTED,bg=CREAM).pack(pady=12)
+        tk.Button(win,text='关闭二维码',font=('Microsoft YaHei UI',-15,'bold'),fg=INK,bg=GOLD,
+                  command=self.close_qr,padx=20,pady=5).pack(pady=(0,15))
+        def validate():
+            if self.qr_window is not win:
+                return
+            if not self.desk or self.desk.links().get(role)!=url:
+                self.close_qr()
+                if self.desk:
+                    self.canvas.itemconfigure(self.tip,text='邀请已变更，请重新打开二维码。')
+                return
+            win.after(650,validate)
+        validate()
 
     def copy(self,role):
         value=self.desk.links().get(role)
@@ -297,11 +374,19 @@ class App:
         else:
             self.busy=False
             if error:
+                pending=self.pending
                 self.pending=None
-                self.home()
-                messagebox.showerror('操作未完成',error)
+                if pending:
+                    self.internet()
+                else:
+                    self.home()
+                if not pending or not pending.cancel.is_set():
+                    messagebox.showerror('操作未完成',error)
             else:
                 done(result)
+        if self.pending and self.busy:
+            text='正在取消并关闭临时连接…' if self.pending.cancel.is_set() else self.pending.progress
+            self.canvas.itemconfigure(self.progress_item,text=text)
         if self.desk and self.view=='room':
             room=self.desk.room
             with game.LOCK:
@@ -314,8 +399,11 @@ class App:
             if closed:
                 self.stop(ask=False)
             else:
-                status=self.desk.tunnel.status if self.desk.tunnel else label+'     '+counts
+                prefix=(self.desk.tunnel.label+'  ·  ') if self.desk.tunnel else ''
+                status=prefix+label+'     '+counts
                 self.canvas.itemconfigure(self.room_status,text=self.desk.error or status)
+                if self.desk.error:
+                    self.canvas.itemconfigure(self.tip,text='旧邀请已失效。请停止共享，重新开房。')
         self.root.after(180,self.pump)
 
     def stop(self,ask=True):

@@ -70,7 +70,22 @@ def play(browser, home, output, *, invite=None, fan=None, external=False):
         a=visit(fan,True)
         p.wait_for_selector('#enter')
         shoot(p,output/'invite-mobile.png')
+        if not external:
+            # Commit the first join, then drop only its response. A refresh
+            # before retrying must not consume a second player slot.
+            def drop_reply(route):
+                response=route.fetch()
+                assert response.ok
+                route.abort()
+            p.route('**/api',drop_reply,times=1)
+            p.click('#enter')
+            p.wait_for_selector('#enter:has-text("重新确认入座")')
+            p.reload()
+            p.wait_for_selector('#enter')
         p.click('#enter')
+        p.wait_for_selector('.seating')
+        if not external:
+            print('dropped join response + same-tab refresh recovered the seat',flush=True)
         a.click('#enter')
         a.wait_for_selector('.seating')
         h.click('#start')
