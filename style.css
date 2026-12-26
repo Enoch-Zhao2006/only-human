@@ -19,7 +19,7 @@ small,.note{font-size:.875rem;color:var(--text);font-weight:500;line-height:1.55
 .note{overflow-wrap:anywhere}
 .center{text-align:center}
 header{height:84px;max-width:1350px;padding:0 4vw;display:flex;align-items:center;justify-content:space-between;margin:auto}
-.brand,.outline,.tools,.cap,.who,.hud,.sendrow,.roomtag,.counts,.wait{display:flex;align-items:center}
+.brand,.outline,.tools,.cap,.who,.hud,.sendrow,.counts,.wait{display:flex;align-items:center}
 .brand{font-size:1.3rem;letter-spacing:.04em;font-weight:950;gap:10px}
 .tools{gap:12px}
 #net{font-weight:700;font-size:.89rem}
@@ -39,7 +39,7 @@ h1 span{color:var(--yellow)}
 .face{width:52px;display:inline-block;flex-shrink:0;vertical-align:middle;line-height:1}
 .face svg{width:100%;display:block;height:auto}
 .guest,.deck,.bubble,.shine{position:absolute}
-.guest{width:19%;animation:breathe 3.7s ease-in-out infinite;filter:drop-shadow(0 .7cqw #10353644)}
+.guest{width:19%;animation:breathe 4.2s ease-in-out infinite;filter:drop-shadow(0 .7cqw #10353644)}
 .guest .face{width:100%}
 .g0{left:21%;top:4%;animation-delay:-1.2s}
 .g1{left:3%;top:35%;animation-delay:-.5s}
@@ -65,18 +65,6 @@ h1 span{color:var(--yellow)}
 .tabs{display:flex;gap:5px;padding:5px;background:#edeaf7;border:2px solid var(--ink);border-radius:14px}
 .tabs button{flex:1;padding:9px 0;border-radius:8px;line-height:1.4}
 .tabs .on{background:var(--ink);color:var(--paper)}
-#options h2,.keylabel{display:block;margin:24px 0 16px;font-size:1.33rem;font-weight:900}
-.keylabel{margin-bottom:8px}
-#code{font-size:1.25rem;text-align:center;font-weight:900;text-transform:uppercase;letter-spacing:.18em;margin-bottom:14px}
-#code::placeholder{font-size:1rem;font-weight:500;color:#767287}
-.picks{display:grid;gap:13px}
-.pick{display:flex;align-items:center;text-align:left;gap:14px;width:100%;padding:16px 13px;border:2px solid #c4c1c6;background:white;border-radius:15px}
-.pick:hover{border-color:var(--ink)}
-.pick.sel{background:#fff3bc;border-color:var(--ink);box-shadow:2px 2px var(--ink)}
-.pick b{font-size:1.1rem}
-.pick small{display:block;margin-top:3px}
-.pick i{height:20px;width:20px;border:2px solid #9693a1;border-radius:50%;margin-left:auto;background:white;flex-shrink:0}
-.pick.sel i{border-color:var(--ink);background:var(--ink);box-shadow:inset 0 0 0 3px white}
 .primary{display:block;border:var(--line);border-radius:14px;background:var(--yellow);width:100%;padding:13px 14px;box-shadow:3px 4px var(--ink);font-size:1.16rem;font-weight:900;margin:24px 0 6px}
 .primary:enabled:hover{background:#ffe77c;transform:translateY(-2px);box-shadow:3px 6px var(--ink)}
 .primary:enabled:active{box-shadow:1px 1px var(--ink)}
@@ -101,7 +89,7 @@ h1 span{color:var(--yellow)}
 #clock.low{background:#ffac92}
 .who{gap:14px;padding-bottom:16px;margin:15px auto 18px;border-bottom:2px dashed #c5c2c8}
 .who .face,.who>.star{width:64px;height:64px}
-.who b{font-size:1.28rem;display:block}
+.who>.star,.stars .star{color:#f6b619;stroke:var(--ink);stroke-width:1.6px}.who b{font-size:1.28rem;display:block}
 .steps{display:flex;gap:6px;margin-left:auto}
 .steps i{width:24px;height:11px;border-radius:4px;background:#e3dfed;border:2px solid}
 .steps i.now{background:var(--yellow)}.steps i.done{background:var(--green)}
@@ -207,3 +195,48 @@ dialog p{margin:6px 0 14px}
 }
 @media(max-width:355px){.tools .outline{padding:5px 6px}.brand{font-size:.93rem}.ballots button{font-size:.79rem}.pick{padding:9px}.pick small{font-size:.82rem}.opticon .face{width:32px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.brand span{letter-spacing:.15em;font:800 .74rem/1.3 Segoe UI, sans-serif;border-left:2px solid var(--ink);padding-left:11px}
+.logo-en{display:inline-block;font:900 15px/1 "Segoe UI",sans-serif;letter-spacing:.2em;transform:rotate(-3deg);margin-bottom:17px}
+.description{margin:16px 0;line-height:1.8;font-weight:600}
+.ticket h2,.seating h2{margin:14px 0 10px;font-size:clamp(1.45rem,2vw,2rem)}
+.ticket .rowfaces{margin:22px 0}
+.brief{display:grid;text-align:left;gap:12px;background:#f2eefe;padding:18px;border-radius:14px;border:2px dashed #9688bc}
+.brief b{font-size:1rem}
+.invites,.renew{display:flex;align-items:center;justify-content:center;gap:12px;margin:16px auto 0}
+.invites>*{flex:1;min-height:45px}
+.invites button:first-child{background:#86e8c7}
+.renew{margin:6px 0 12px;gap:14px}
+.renew .link{margin:0}
+#qr{width:min(100%,328px);image-rendering:pixelated;display:block;margin:10px auto}
+.url{padding:8px;background:#f1edf8;border-radius:8px}
+.quote{font-size:.86rem;margin-top:8px;padding:7px 10px;background:#f1edf8;border-left:3px solid #a28bfc;color:#504a65;overflow-wrap:anywhere}
+.return{display:none}
+.stage,.report,.front{animation:arrive .24s ease-out}
+@keyframes arrive{from{transform:translateY(6px);opacity:.65}}
+@media(max-width:750px){
+ .brand span{display:none}
+ .return{display:block;margin:0 0 0 auto;background:var(--yellow);min-height:40px;font-size:.78rem}
+ .return.bottom{margin:10px auto}.record .cap{letter-spacing:0}.logo-en{font-size:12px;margin-bottom:11px}
+ .front{padding-top:0}
+ .ticket .rowfaces{margin:10px auto}
+ .ticket .rowfaces .face{width:100%}
+ .brief{padding:14px;gap:7px}
+ .brief b{font-size:.95rem}
+ .description{margin:10px 0}
+ .ticket h2,.seating h2{margin:8px 0;font-size:1.35rem}
+ .counts{margin:10px 0 14px}
+ .desk h2{font-size:1.2rem}
+ .sendrow .primary,.stars button,.tools button{min-height:42px}
+ .sendrow .primary{padding:10px 24px}
+ .desk:focus-within{scroll-margin-bottom:120px}
+ .desk:has(textarea:focus),.desk:has(input:focus){padding-bottom:36px}
+ #net:not(:empty){left:5%;max-width:90vw}
+ .seating .note{font-size:.8rem}
+ .ticket .note{font-size:.81rem}
+ .score span,.score small{font-size:.77rem}
+ #toast{bottom:12px}
+ .who b{font-size:1.18rem}
+ .ballots button{min-height:44px}
+ .stage.withlog{scroll-behavior:smooth}
+}
+@media(max-width:750px) and (max-height:700px){.front .art{width:67%}.ticket .rowfaces{display:none}.poster p{font-size:.85rem}}

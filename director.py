@@ -13,6 +13,17 @@ import unicodedata
 from urllib.parse import urlsplit
 
 _TIMEOUT = 25
+_STATUS = threading.local()
+
+
+def last_error():
+    return getattr(_STATUS, 'message', '')
+
+
+def _fail(message):
+    _STATUS.message = message
+    return {}
+
 _MAX_BYTES = 128 * 1024
 # Bound resource consumption even if a local inference server stalls.
 _SLOTS = threading.BoundedSemaphore(2)
@@ -20,7 +31,7 @@ _SLOTS = threading.BoundedSemaphore(2)
 
 def _settings():
     model = os.environ.get("TABLE_MODEL", "").strip()
-    if not model or len(model) > 200 or not model.isprintable():
+    if not model or len(model) > 200 or not model.isprintable() or "cloud" in model.lower():
         return None
     base = os.environ.get("TABLE_BASE_URL", "").strip() or "http://127.0.0.1:11434/v1"
     try:
@@ -67,7 +78,7 @@ def _messages(kind, prompt, history, styles):
         system += (
             '每人投给最像真人的另一人。值是对象，格式如 {"1":{"target":3,"reason":"他那句‘鞋湿了’太具体了"}}。'
             "target取1到6的整数，不能投自己。每人依据目标实际发言给出一句短评，"
-            "尽量引用对方原话中的几个字，别捏造原话。短评不超过28字。各自独立判断。"
+            "尽量引用对方原话中的几个字，别捏造原话。每条短评仅8到15个汉字。各自独立判断。"
         )
     seats = lambda values: {str(i): value for i, value in enumerate(values, 1)}
     data = {
@@ -117,11 +128,18 @@ def _parse(kind, content):
 def _request(config, kind, messages):
     model, scheme, host, port, path = config
     payload = {"model": model, "messages": messages, "stream": False,
-               "temperature": 0.88 if kind == "speak" else 0.65, "max_tokens": 640}
+               "temperature": 0.78 if kind == "speak" else 0.48, "max_tokens": 780}
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    key = os.environ.get("TABLE_API_KEY", "").strip()
-    if key:
-        headers["Authorization"] = "Bearer " + key
+    if port == 11434:
+        seats = {}
+        for seat in range(1,7):
+            seats[str(seat)] = {"type":"string","maxLength":36} if kind=="speak" else {
+                "type":"object", "additionalProperties":False,
+                "properties":{"target":{"type":"integer","enum":[j for j in range(1,7) if j!=seat]},
+                              "reason":{"type":"string","maxLength":28}}, "required":["target","reason"]}
+        payload["response_format"] = {"type":"json_schema","json_schema":{
+            "name":"table","strict":True,"schema":{"type":"object","additionalProperties":False,
+            "properties":seats,"required":list(seats)}}}
     # http.client opens a direct connection, ignores environment proxies and
     # never follows redirects. Only a successful JSON completion is accepted.
     cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
@@ -131,10 +149,10 @@ def _request(config, kind, messages):
         conn.request("POST", path, body=body, headers=headers)
         response = conn.getresponse()
         if response.status != 200:
-            return {}
+            raise ValueError("service")
         raw = response.read(_MAX_BYTES + 1)
         if len(raw) > _MAX_BYTES:
-            return {}
+            raise ValueError("size")
         return _parse(kind, json.loads(raw)["choices"][0]["message"]["content"])
     finally:
         conn.close()
@@ -146,6 +164,7 @@ def generate(kind: str, prompt: str, history: list, styles: list) -> dict:
     An empty or partial result means the caller should fill missing seats.
     The deadline also covers a server trickling out its response very slowly.
     """
+    _STATUS.message = ''
     config = _settings()
     if not config or kind not in ("speak", "vote"):
         return {}
@@ -154,18 +173,23 @@ def generate(kind: str, prompt: str, history: list, styles: list) -> dict:
     except (KeyError, ValueError, TypeError):
         return {}
     if not _SLOTS.acquire(blocking=False):
-        return {}
+        return _fail("模型仍在处理上次请求")
     out = queue.Queue(maxsize=1)
 
     def run():
         try:
             result = _request(config, kind, messages)
+            error = "" if len(result)==6 else "格式或席位不全，已按席补足"
+        except TimeoutError:
+            error, result = "生成超时", {}
+        except OSError:
+            error, result = "本机模型连接中断", {}
         except Exception:
             # Never echo API keys, private utterances or error bodies.
-            result = {}
+            error, result = "模型未返回有效的六席 JSON", {}
         finally:
             _SLOTS.release()
-        out.put(result)
+        out.put((result,error))
 
     try:
         threading.Thread(target=run, daemon=True).start()
@@ -173,6 +197,7 @@ def generate(kind: str, prompt: str, history: list, styles: list) -> dict:
         _SLOTS.release()
         return {}
     try:
-        return out.get(timeout=_TIMEOUT)
+        result, _STATUS.message = out.get(timeout=_TIMEOUT)
+        return result
     except queue.Empty:
-        return {}
+        return _fail("生成超时，已改用规则")
