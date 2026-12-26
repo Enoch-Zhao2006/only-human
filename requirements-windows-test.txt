@@ -1,0 +1,6 @@
+-r requirements-test.txt
+# Optional test driver for an interactive Windows desktop.
+pywinauto==0.6.9
+pywin32==312
+comtypes==1.5.1
+six==1.17.0

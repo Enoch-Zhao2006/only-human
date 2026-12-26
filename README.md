@@ -137,6 +137,17 @@ py -3.13 -m venv .venv
 
 在 Windows 开发机双击 `build.cmd`，脚本会创建单独的构建环境、跑测试，用 PyInstaller 生成便携包，再从中文空格路径验收解压件。产物位于 `release/`。[工作流](.github/workflows/windows.yml) 对普通提交和拉取请求执行只读测试，手动运行时额外构建。只有推送与构建版本一致的版本标签才会进入发布任务。详见[发布说明](docs/RELEASING.md)。
 
+### 从成品运行 Windows 局域网回归
+
+以下测试需要可信局域网、可交互的 Windows 桌面和已使用 Chrome 作为默认浏览器的测试机。需选择自己构建或已确认来源的 ZIP，并在旁边放置对应的校验文件。脚本会真实启动程序，点击游戏窗口、使用系统浏览器和默认选中的局域网网卡。测试期间请留出桌面，勿操作鼠标或切换标签页。它不会开启公网服务。
+
+```powershell
+.venv/Scripts/python.exe -m pip install -r requirements-windows-test.txt
+.venv/Scripts/python.exe -B tests_e2e/windows_lan.py release/OnlyHuman-v0.1.1-Windows-x64.zip --lan
+```
+
+可额外传入 `--minimize` 测试换轮时最小化及恢复窗口，或传入 `--switch-tab` 打开仅本机可访问的对照页，验证切回房主标签后能继续。脚本检查两个角色的邀请、座位、两轮发言回执、投票、竞猜、揭晓、重开、进程退出码和端口释放。详见[测试结果](docs/QA.md)。这一项需要真实桌面，独立于持续集成里的离线测试。
+
 | 源码 | 职责 |
 | --- | --- |
 | `launcher.py` | Windows 图形入口、单实例、模型设置与共享生命周期 |
