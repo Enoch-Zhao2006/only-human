@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="88" viewBox="0 0 460 88" role="img" aria-labelledby="label">
+  <title id="label">Windows 一键下载 · ZIP</title>
+  <g shape-rendering="crispEdges">
+    <path fill="#201f33" d="M12 0H442V6H448V12H454V18H460V76H454V82H448V88H18V82H12V76H6V70H0V12H6V6H12Z"/>
+    <path fill="#ffdd55" d="M16 4H438V10H444V16H450V66H444V72H438V78H16V72H10V66H4V16H10V10H16Z"/>
+    <path fill="#fff3aa" d="M16 4H438V10H16V16H10V66H4V16H10V10H16Z"/>
+    <path fill="#f4a637" d="M444 16H450V66H444V72H438V78H16V72H438V66H444Z"/>
+    <path fill="#201f33" d="M42 19H54V35H66V40H60V46H54V52H42V46H36V40H30V35H42ZM26 49H32V56H64V49H70V62H26Z"/>
+    <path fill="#201f33" d="M374 23H426V27H430V55H426V59H374V55H370V27H374Z"/>
+  </g>
+  <g fill="#201f33" font-weight="800" font-size="31">
+    <text x="149" y="52" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif">Windows</text>
+    <text x="292" y="52" text-anchor="middle" font-family="Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif">一键下载</text>
+  </g>
+  <text x="400" y="48" text-anchor="middle" font-family="Consolas, monospace" font-size="21" font-weight="bold" fill="#fffdf4">ZIP</text>
+</svg>
